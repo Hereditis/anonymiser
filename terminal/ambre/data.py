@@ -66,12 +66,44 @@ class DataError(Exception):
     """Erreur de données présentable à l'utilisateur."""
 
 
+def _import_openbb():
+    """Importe OpenBB, y compris depuis un fil d'exécution secondaire.
+
+    Au premier import après une installation, OpenBB régénère son paquet
+    statique et installe pour cela un gestionnaire SIGTERM ; or Python refuse
+    ``signal.signal`` hors du fil principal (« signal only works in main
+    thread »). L'interface chargeant OpenBB en arrière-plan, on tolère ce refus
+    le temps de l'import : la génération se déroule alors normalement.
+    """
+    if threading.current_thread() is threading.main_thread():
+        from openbb import obb as _o
+
+        return _o
+
+    import signal
+
+    original = signal.signal
+
+    def tolerant(signum, handler):  # type: ignore[no-untyped-def]
+        try:
+            return original(signum, handler)
+        except ValueError:
+            return signal.getsignal(signum)
+
+    signal.signal = tolerant  # type: ignore[assignment]
+    try:
+        from openbb import obb as _o
+    finally:
+        signal.signal = original  # type: ignore[assignment]
+    return _o
+
+
 def obb():
     """Import paresseux d'OpenBB (le premier import prend plusieurs secondes)."""
     global _obb
     with _obb_lock:
         if _obb is None:
-            from openbb import obb as _o
+            _o = _import_openbb()
 
             key = os.environ.get("FRED_API_KEY")
             if key:
@@ -209,20 +241,24 @@ def history(symbol: str, years: int = 11) -> pd.DataFrame:
     return cached(("history", symbol, years), 60, fetch)
 
 
-def _last_two(symbols: list[str]) -> dict[str, tuple[float, float]]:
-    """Dernière clôture (ou cours en séance) et clôture précédente pour chaque symbole."""
-    start = (date.today() - timedelta(days=12)).isoformat()
+def _recent_closes(symbols: list[str], sessions: int = 6) -> dict[str, list[float]]:
+    """Dernières clôtures (la dernière peut être le cours en séance) de chaque symbole."""
+    start = (date.today() - timedelta(days=sessions * 2)).isoformat()
     df = _call(lambda: obb().yfinance.equity.price.historical(",".join(symbols), start_date=start).to_df())
-    out: dict[str, tuple[float, float]] = {}
+    out: dict[str, list[float]] = {}
     if "symbol" not in df.columns:
         df = df.assign(symbol=symbols[0])
     for sym, g in df.groupby("symbol"):
         closes = g["close"].dropna()
-        if len(closes) >= 2:
-            out[str(sym)] = (float(closes.iloc[-1]), float(closes.iloc[-2]))
-        elif len(closes) == 1:
-            out[str(sym)] = (float(closes.iloc[-1]), float("nan"))
+        if len(closes):
+            out[str(sym)] = [float(x) for x in closes.iloc[-sessions:]]
     return out
+
+
+def _last_prev(closes: list[float] | None) -> tuple[float, float]:
+    if not closes:
+        return float("nan"), float("nan")
+    return closes[-1], (closes[-2] if len(closes) > 1 else float("nan"))
 
 
 def _sovereign_yields() -> list[dict[str, Any]]:
@@ -252,7 +288,7 @@ def world() -> dict[str, Any]:
     symbols = [s for _, items in WORLD_SECTIONS for s, _ in items] + [s for s, _ in YIELD_SYMBOLS]
     errors: list[str] = []
     try:
-        quotes = cached("world_quotes", 45, lambda: _last_two(symbols))
+        quotes = cached("world_quotes", 45, lambda: _recent_closes(symbols))
     except DataError as exc:
         quotes = {}
         errors.append(f"Yahoo : {exc}")
@@ -261,14 +297,14 @@ def world() -> dict[str, Any]:
     for title, items in WORLD_SECTIONS:
         rows = []
         for sym, name in items:
-            last, prev = quotes.get(sym, (float("nan"), float("nan")))
+            last, prev = _last_prev(quotes.get(sym))
             rows.append({"symbol": sym, "name": name, "last": last, "chg": last - prev,
                          "pct": (last / prev - 1) * 100 if prev else float("nan")})
         sections.append((title, rows))
 
     yields = []
     for sym, name in YIELD_SYMBOLS:
-        last, prev = quotes.get(sym, (float("nan"), float("nan")))
+        last, prev = _last_prev(quotes.get(sym))
         yields.append({"name": name, "last": last, "chg_bp": (last - prev) * 100, "src": "Yahoo"})
     yields += cached("sovereign", 3600, _sovereign_yields)
     order = ["États-Unis 2 ans", "États-Unis 10 ans", "États-Unis 30 ans",

@@ -45,6 +45,7 @@ Screen {
 #cmd:focus {
     border: none;
     background: #000000;
+    background-tint: transparent;
 }
 #cmd > .input--cursor {
     background: $ambre;
@@ -63,11 +64,14 @@ Screen {
     border-title-color: #000000;
     border-title-background: $ambre;
     border-title-style: bold;
+    border-subtitle-color: $ambre-sombre;
+    border-subtitle-background: #000000;
+    border-subtitle-align: right;
     background: #000000;
     padding: 0 1;
 }
 #p-world {
-    width: 46;
+    width: 54;
 }
 #right {
     width: 1fr;
@@ -85,8 +89,9 @@ Screen {
     height: 1fr;
 }
 #bottom {
-    height: 42%;
+    height: 40%;
     min-height: 14;
+    max-height: 24;
 }
 #p-news {
     width: 2fr;
@@ -99,6 +104,9 @@ Screen {
 }
 VerticalScroll {
     background: #000000;
+}
+#doc {
+    padding: 0 1 0 0;
 }
 Static {
     background: #000000;

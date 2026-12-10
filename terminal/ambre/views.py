@@ -7,11 +7,13 @@ from typing import Any
 
 import pandas as pd
 from rich.console import Group, RenderableType
+from rich.constrain import Constrain
+from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
 from .backtest import BacktestResult
-from .charts import AMBER, AMBER_DIM, BLUE, DOWN, UP, WHITE, braille_lines, fmt_big, fmt_price
+from .charts import AMBER, AMBER_DIM, BLUE, DOWN, GRID, UP, WHITE, braille_lines, change_bar, fmt_big, fmt_price
 from .commands import GLOBAL_FUNCS, TICKER_FUNCS
 from .market import JOURS
 
@@ -34,8 +36,9 @@ def pct(v: float, digits: int = 2) -> Text:
     return Text(f"{v:+.{digits}f}%", style=tone(v))
 
 
-def section(title: str) -> Text:
-    return Text(f"▌{title}", style=f"bold #000000 on {AMBER_DIM}")
+def section(title: str) -> Rule:
+    """Titre de section : libellé en gras suivi d'un filet fin sur toute la largeur."""
+    return Rule(Text(title, style=BOLD), align="left", style=GRID)
 
 
 def _grid(*ratios_or_none: int | None) -> Table:
@@ -47,42 +50,63 @@ def _grid(*ratios_or_none: int | None) -> Table:
 
 # --------------------------------------------------------------------------- MONDE
 
+def _bar(value: float, full_scale: float = 1.0) -> Text:
+    """Barre de variation : rouge à gauche de l'axe, verte à droite."""
+    down, up = change_bar(value if _ok(value) else float("nan"), full_scale)
+    t = Text(down, style=DOWN)
+    t.append("│", style=GRID)
+    t.append(up, style=UP)
+    return t
+
+
 def world_view(data: dict[str, Any], wide: bool = False) -> RenderableType:
-    t = Table.grid(expand=True, padding=(0, 1))
-    t.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
-    t.add_column(justify="right", no_wrap=True)
-    if wide:
-        t.add_column(justify="right", no_wrap=True)
-    t.add_column(justify="right", no_wrap=True)
+    def table() -> Table:
+        t = Table.grid(expand=True, padding=(0, 1))
+        t.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        t.add_column(justify="right", no_wrap=True, width=10)
+        if wide:
+            t.add_column(justify="right", no_wrap=True, width=10)
+        t.add_column(justify="right", no_wrap=True, width=8)
+        t.add_column(no_wrap=True, width=9)
+        return t
 
-    def row(name: str, last: Text | str, chg: Text | str, p: Text | str) -> None:
-        cells = [Text(name, style=AMBER), last] + ([chg] if wide else []) + [p]
-        t.add_row(*cells)
+    def row(t: Table, name: str, last: Text | str, chg: Text | str, p: Text | str, bar: Text | str = "") -> None:
+        t.add_row(*([Text(name, style=AMBER), last] + ([chg] if wide else []) + [p, bar]))
 
-    def header(title: str) -> None:
-        t.add_row(section(title), *[""] * (3 if wide else 2))
+    parts: list[RenderableType] = []
+    head = table()
+    row(head, "", Text("DERNIER", style=AMBER_DIM), Text("VAR.", style=AMBER_DIM), Text("VAR. %", style=AMBER_DIM),
+        Text("-1% │ +1%", style=AMBER_DIM))
+    parts.append(head)
 
     for title, rows in data["sections"]:
-        header(title)
+        t = table()
         for r in rows:
             chg = Text(f"{r['chg']:+,.2f}" if _ok(r["chg"]) else "", style=tone(r["chg"]))
             fx = title == "DEVISES" and _ok(r["last"]) and r["last"] < 10
-            row(r["name"], Text(f"{r['last']:.4f}" if fx else fmt_price(r["last"]), style=BOLD), chg, pct(r["pct"]))
-    header("TAUX SOUVERAINS")
+            row(t, r["name"], Text(f"{r['last']:.4f}" if fx else fmt_price(r["last"]), style=BOLD), chg,
+                pct(r["pct"]), _bar(r["pct"]))
+        parts += [section(title), t]
+
+    t = table()
     for r in data["yields"]:
         bp = r["chg_bp"]
         chg = Text(f"{bp:+.1f} pb", style=tone(bp)) if _ok(bp) else Text(r["src"], style=AMBER_DIM)
         last = Text(f"{r['last']:.3f}%" if _ok(r["last"]) else "n/d", style=BOLD)
-        row(r["name"], last, Text(r["src"], style=AMBER_DIM) if wide else "", chg)
-    header("CRYPTO · BINANCE")
+        row(t, r["name"], last, Text(r["src"], style=AMBER_DIM) if wide else "", chg, _bar(bp, 10.0))
+    parts += [section("TAUX SOUVERAINS · barre ±10 pb"), t]
+
+    t = table()
     for r in data["crypto"]:
         chg = Text(f"{r['chg']:+,.2f}" if _ok(r["chg"]) else "", style=tone(r["chg"]))
-        row(f"{r['name']} {r['symbol'].split('/')[0]}", Text(fmt_price(r["last"]), style=BOLD), chg, pct(r["pct"]))
+        row(t, f"{r['name']} {r['symbol'].split('/')[0]}", Text(fmt_price(r["last"]), style=BOLD), chg, pct(r["pct"]),
+            _bar(r["pct"], 5.0))
+    parts += [section("CRYPTO · BINANCE · 24 h · barre ±5 %"), t]
 
-    foot = Text(f"màj {data['asof']:%H:%M:%S} · actualisation 60 s", style=AMBER_DIM)
     for err in data["errors"]:
-        foot.append(f"\n! {err}", style=DOWN)
-    return Group(t, foot)
+        parts.append(Text(f"! {err}", style=DOWN))
+    # En grand (WEI), on borne la largeur : les chiffres restent près des libellés
+    return Constrain(Group(*parts), 84) if wide else Group(*parts)
 
 
 # --------------------------------------------------------------------------- DES
@@ -202,32 +226,38 @@ def fa_view(symbol: str, fin: dict[str, pd.DataFrame], m: dict[str, Any]) -> Ren
 
 def _ago(ts: pd.Timestamp) -> str:
     if pd.isna(ts):
-        return "     "
+        return ""
     delta = pd.Timestamp.now(tz="UTC") - ts
     minutes = int(delta.total_seconds() // 60)
     if minutes < 60:
-        return f"{max(minutes, 0):>2} min"
+        return f"{max(minutes, 0)} min"
     if minutes < 48 * 60:
-        return f"{minutes // 60:>3} h "
-    return f"{minutes // 1440:>3} j "
+        return f"{minutes // 60} h"
+    return f"{minutes // 1440} j"
 
 
 def news_view(items: list[dict[str, Any]], full: bool = False) -> RenderableType:
+    """Titres en colonne, l'ancienneté à gauche ; la source (↗) ouvre l'article."""
     if not items:
         return Text("Aucun titre pour ce ticker.", style=AMBER_DIM)
-    out = Text()
-    for i, it in enumerate(items, 1):
+    t = Table.grid(expand=True, padding=(0, 1))
+    t.add_column(justify="right", no_wrap=True, width=6)
+    t.add_column(ratio=1)
+    for it in items:
         url = it.get("url") or ""
-        out.append(f"{i:>2} ", style=AMBER_DIM)
-        out.append(_ago(it["date"]) + " ", style=AMBER_DIM)
-        out.append(str(it.get("title", "")).strip(), style=f"bold {AMBER} link {url}" if url else BOLD)
-        out.append(f"  {it.get('source') or ''}\n", style=AMBER_DIM)
+        body = Text(str(it.get("title", "")).strip(), style=BOLD)
+        source = str(it.get("source") or "").strip()
+        if source or url:
+            body.append("  ")
+            # la flèche reste collée au dernier mot pour ne jamais se retrouver seule à la ligne
+            body.append(f"{source}↗" if url else source, style=f"{AMBER_DIM} link {url}" if url else AMBER_DIM)
         if full:
             summary = " ".join(str(it.get("summary") or "").split())
             if summary:
-                out.append(f"      {summary[:400]}\n", style=AMBER)
-            out.append("\n")
-    return out
+                body.append(f"\n{summary[:400]}", style=AMBER)
+            body.append("\n")
+        t.add_row(Text(_ago(it["date"]), style=AMBER_DIM), body)
+    return t
 
 
 # --------------------------------------------------------------------------- ECO / FRED / CB / CF
@@ -416,12 +446,26 @@ def help_view() -> RenderableType:
 
 # --------------------------------------------------------------------------- BACKTEST
 
+def _fit(width: int, *candidates: str) -> str:
+    """Première variante (de la plus détaillée à la plus courte) qui tient dans ``width``."""
+    for c in candidates:
+        if len(c) <= width:
+            return c
+    return candidates[-1][:max(0, width)]
+
+
 def backtest_text(r: BacktestResult, width: int, height: int) -> Text:
     out = Text(no_wrap=True, overflow="crop")
-    out.append(f"{r.symbol} · {r.rule_label}", style=f"bold {WHITE}")
-    out.append(f" contre achat-conservation · {r.start:%d/%m/%Y} → {r.end:%d/%m/%Y} · {r.bars} séances\n", style=AMBER)
-    out.append(f"frais {r.fees:.1%} + slippage {r.slippage:.1%} par transaction · exécution barre suivante (ouverture)\n",
-               style=AMBER_DIM)
+    title = f"{r.symbol} · {r.rule_label}"
+    period = f"{r.start:%d/%m/%Y} → {r.end:%d/%m/%Y}"
+    out.append(title, style=f"bold {WHITE}")
+    out.append(_fit(width - len(title),
+                    f" contre achat-conservation · {period} · {r.bars} séances",
+                    f" contre achat-conservation · {period}",
+                    f" contre B&H · {period}", f" · {period}") + "\n", style=AMBER)
+    costs = f"frais {r.fees:.1%} + slippage {r.slippage:.1%} par transaction"
+    out.append(_fit(width, f"{costs} · exécution à l'ouverture de la barre suivante",
+                    f"{costs} · exécution barre suivante", costs) + "\n", style=AMBER_DIM)
 
     segs = [("is", "IN-SAMPLE 70 %"), ("oos", "HORS-ÉCH. 30 %"), ("full", "10 ANS")]
     lab, col = 14, 9
@@ -479,7 +523,8 @@ def backtest_text(r: BacktestResult, width: int, height: int) -> Text:
         out.append("\n")
     out.append("━ règle", style=AMBER)
     out.append("  ━ achat-conservation", style=WHITE)
-    out.append(f"  ┊ hors échantillon dès le {r.split:%d/%m/%Y} · échelle log", style=AMBER_DIM)
+    out.append(_fit(width - 29, f"  ┊ hors échantillon dès le {r.split:%d/%m/%Y} · échelle log",
+                    f"  ┊ hors éch. dès le {r.split:%d/%m/%Y} · log", f"  ┊ {r.split:%d/%m/%Y}"), style=AMBER_DIM)
     return out
 
 

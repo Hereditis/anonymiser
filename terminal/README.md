@@ -27,6 +27,17 @@ textual serve terminal.py       # dans le navigateur : http://localhost:8000
 
 Dans le navigateur, la taille du texte se règle par l'URL : `http://localhost:8000/?fontsize=14`.
 
+Au tout premier lancement après l'installation, OpenBB génère son paquet
+(« Chargement d'OpenBB… », environ une minute) ; les lancements suivants
+prennent une vingtaine de secondes.
+
+Le graphique s'adapte à la largeur : bougies pleines espacées quand au moins
+90 séances tiennent à raison de deux colonnes chacune, bougies fines sinon.
+Les moyennes mobiles sont des traits continus, une ligne pointillée marque le
+dernier cours. Dans le panneau MONDE, la barre à droite de chaque ligne
+représente la variation du jour (échelle ±1 %, ±10 pb pour les taux, ±5 % pour
+la crypto).
+
 ![NVDA GP et BT NVDA SMA 50 200 dans le navigateur](docs/capture-navigateur-NVDA-GP.png)
 
 ## Commandes

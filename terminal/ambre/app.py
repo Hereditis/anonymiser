@@ -386,6 +386,7 @@ class AmbreTerminal(App[None]):
 
     def _show_world(self, snapshot: dict[str, Any], to_main: bool) -> None:
         self.query_one("#world", Static).update(views.world_view(snapshot))
+        self.query_one("#p-world").border_subtitle = f"màj {snapshot['asof']:%H:%M:%S} · toutes les 60 s"
         if to_main and self.main_cmd is not None and self.main_cmd.func == "WEI":
             self.show_doc("WEI", views.world_view(snapshot, wide=True), "indices boursiers mondiaux")
             self.say(f"WEI · {datetime.now():%H:%M:%S}")
