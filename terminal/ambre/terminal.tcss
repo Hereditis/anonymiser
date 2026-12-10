@@ -1,0 +1,129 @@
+/* Fond noir pur, texte ambre #FFB000, bordures ambre fines. */
+
+$ambre: #FFB000;
+$ambre-sombre: #8A6000;
+
+* {
+    scrollbar-background: #000000;
+    scrollbar-background-hover: #000000;
+    scrollbar-background-active: #000000;
+    scrollbar-color: $ambre-sombre;
+    scrollbar-color-hover: $ambre;
+    scrollbar-color-active: $ambre;
+    scrollbar-corner-color: #000000;
+    scrollbar-size-vertical: 1;
+}
+
+Screen {
+    background: #000000;
+    color: $ambre;
+    layout: vertical;
+}
+
+/* Ligne de commande épinglée en haut */
+#cmdbar {
+    dock: top;
+    height: 3;
+    border: solid $ambre;
+    background: #000000;
+}
+#prompt {
+    width: auto;
+    padding: 0 1;
+    background: $ambre;
+    color: #000000;
+    text-style: bold;
+}
+#cmd {
+    width: 1fr;
+    height: 1;
+    border: none;
+    padding: 0 1;
+    background: #000000;
+    color: $ambre;
+}
+#cmd:focus {
+    border: none;
+    background: #000000;
+}
+#cmd > .input--cursor {
+    background: $ambre;
+    color: #000000;
+}
+#cmd > .input--placeholder {
+    color: $ambre-sombre;
+}
+
+/* Panneaux */
+#body {
+    height: 1fr;
+}
+.panel {
+    border: solid $ambre;
+    border-title-color: #000000;
+    border-title-background: $ambre;
+    border-title-style: bold;
+    background: #000000;
+    padding: 0 1;
+}
+#p-world {
+    width: 46;
+}
+#right {
+    width: 1fr;
+}
+#p-main {
+    height: 1fr;
+}
+#main-head {
+    height: 1;
+}
+#switch {
+    height: 1fr;
+}
+#chart {
+    height: 1fr;
+}
+#bottom {
+    height: 42%;
+    min-height: 14;
+}
+#p-news {
+    width: 2fr;
+}
+#p-bt {
+    width: 3fr;
+}
+#bt {
+    height: 1fr;
+}
+VerticalScroll {
+    background: #000000;
+}
+Static {
+    background: #000000;
+}
+
+/* Barre d'état */
+#status {
+    dock: bottom;
+    height: 1;
+    background: #000000;
+}
+#st-market {
+    width: auto;
+    max-width: 60%;
+}
+#st-msg {
+    width: 1fr;
+    padding: 0 2;
+}
+#st-clock {
+    width: auto;
+}
+
+/* Rendus dessinés caractère par caractère : jamais de retour à la ligne */
+#bt, #chart, #main-head, #st-market, #st-msg, #st-clock {
+    text-wrap: nowrap;
+    text-overflow: clip;
+}
