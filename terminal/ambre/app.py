@@ -66,6 +66,23 @@ class CandleChart(Widget):
         return candlestick(self.df, self.size.width, self.size.height, self.overlays)
 
 
+class ChartHead(Widget):
+    """Bandeau du graphique ; son contenu s'ajuste à la largeur disponible."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.args: tuple[str, pd.DataFrame, dict[str, pd.Series]] | None = None
+
+    def set_data(self, sym: str, df: pd.DataFrame, ma: dict[str, pd.Series]) -> None:
+        self.args = (sym, df, ma)
+        self.refresh()
+
+    def render(self) -> RenderableType:
+        if self.args is None:
+            return Text("")
+        return views.chart_header(*self.args, width=self.size.width)
+
+
 class BacktestView(Widget):
     """Statistiques et courbe de capital du dernier backtest."""
 
@@ -76,7 +93,16 @@ class BacktestView(Widget):
 
     def show(self, result: BacktestResult | None = None, message: Text | None = None) -> None:
         self.result, self.message = result, message
-        self.refresh()
+        self._set_wrap()
+        self.refresh(layout=True)
+
+    def on_mount(self) -> None:
+        self._set_wrap()
+
+    def _set_wrap(self) -> None:
+        # Le tableau et la courbe sont dessinés au caractère près (pas de retour
+        # à la ligne) ; les messages et le texte d'accueil, eux, doivent se replier.
+        self.styles.text_wrap = "nowrap" if self.result is not None and self.message is None else "wrap"
 
     def render(self) -> RenderableType:
         if self.message is not None:
@@ -141,7 +167,7 @@ class AmbreTerminal(App[None]):
                     yield Static(Text("Chargement des marchés…", style=AMBER_DIM), id="world")
             with Vertical(id="right"):
                 with Panel(id="p-main", classes="panel"):
-                    yield Static(id="main-head")
+                    yield ChartHead(id="main-head")
                     with ContentSwitcher(initial="docwrap", id="switch"):
                         yield CandleChart(id="chart")
                         with VerticalScroll(id="docwrap"):
@@ -164,7 +190,7 @@ class AmbreTerminal(App[None]):
         self.query_one("#p-main").border_title = "GRAPHIQUE · GP · tapez NVDA GP"
         self.query_one("#p-news").border_title = "ACTUALITÉS · CN"
         self.query_one("#p-bt").border_title = "BACKTEST · BT"
-        self.query_one("#main-head", Static).display = False
+        self.query_one("#main-head").display = False
         self.query_one("#cmd", CommandInput).focus()
         self._tick()
         self.set_interval(1, self._tick)
@@ -307,7 +333,9 @@ class AmbreTerminal(App[None]):
             return
         self._ui(self._show_news, ticker, items, to_main, None)
 
-    def _job_main(self, cmd: Command) -> None:
+    def _job_main(self, cmd: Command, quiet: bool = False) -> None:
+        """Charge et affiche une fonction ; ``quiet`` (actualisation automatique)
+        laisse intact le message de la barre d'état."""
         sym = cmd.ticker or ""
         try:
             if cmd.func == "GP":
@@ -343,7 +371,8 @@ class AmbreTerminal(App[None]):
         except Exception as exc:  # noqa: BLE001 - on n'abat jamais l'interface pour une erreur de données
             self._ui(self.say, f"✗ {cmd.ticker or cmd.func} : {type(exc).__name__} {exc}"[:200], DOWN)
             return
-        self._ui(self.say, f"{cmd.ticker + ' ' if cmd.ticker else ''}{cmd.func} · {datetime.now():%H:%M:%S}")
+        if not quiet:
+            self._ui(self.say, f"{cmd.ticker + ' ' if cmd.ticker else ''}{cmd.func} · {datetime.now():%H:%M:%S}")
 
     def _job_backtest(self, cmd: Command) -> None:
         sym = cmd.ticker or ""
@@ -364,22 +393,22 @@ class AmbreTerminal(App[None]):
         self.run_worker(partial(self._job_world, self.main_cmd is not None and self.main_cmd.func == "WEI"),
                         thread=True, group="world", exclusive=True)
         if self.main_cmd is not None and self.main_cmd.func == "GP":
-            self.run_worker(partial(self._job_main, self.main_cmd), thread=True, group="main", exclusive=True)
+            self.run_worker(partial(self._job_main, self.main_cmd, True), thread=True, group="main", exclusive=True)
 
     # ------------------------------------------------------------------ affichage
 
     def show_doc(self, title: str, body: RenderableType, subtitle: str = "") -> None:
         self.query_one("#p-main").border_title = f"{title} · {subtitle}" if subtitle else title
-        self.query_one("#main-head", Static).display = False
+        self.query_one("#main-head").display = False
         self.query_one("#doc", Static).update(body)
         self.query_one("#switch", ContentSwitcher).current = "docwrap"
         self.query_one("#docwrap", VerticalScroll).scroll_home(animate=False)
 
     def _show_chart(self, sym: str, df: pd.DataFrame, ma: dict[str, pd.Series]) -> None:
         self.query_one("#p-main").border_title = f"GRAPHIQUE · {sym} GP · journalier"
-        head = self.query_one("#main-head", Static)
+        head = self.query_one("#main-head", ChartHead)
         head.display = True
-        head.update(views.chart_header(sym, df, ma))
+        head.set_data(sym, df, ma)
         overlays = [(name, s, color) for (name, s), color in zip(ma.items(), (WHITE, BLUE))]
         self.query_one("#chart", CandleChart).set_data(df, overlays)
         self.query_one("#switch", ContentSwitcher).current = "chart"

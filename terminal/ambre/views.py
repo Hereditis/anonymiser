@@ -467,8 +467,14 @@ def backtest_text(r: BacktestResult, width: int, height: int) -> Text:
     out.append(_fit(width, f"{costs} · exécution à l'ouverture de la barre suivante",
                     f"{costs} · exécution barre suivante", costs) + "\n", style=AMBER_DIM)
 
+    # Trois blocs si la largeur le permet (colonnes resserrées au besoin), sinon
+    # on retire les 10 ans complets : le hors-échantillon reste toujours visible.
     segs = [("is", "IN-SAMPLE 70 %"), ("oos", "HORS-ÉCH. 30 %"), ("full", "10 ANS")]
     lab, col = 14, 9
+    if width < lab + len(segs) * (col * 2 + 2):
+        lab, col = 13, 8
+    if width < lab + len(segs) * (col * 2 + 2):
+        segs = segs[:2]
     out.append(" " * lab)
     for key, title in segs:
         out.append(f"{title:^{col * 2 + 1}}", style=f"bold #000000 on {AMBER if key == 'oos' else AMBER_DIM}")
@@ -500,17 +506,20 @@ def backtest_text(r: BacktestResult, width: int, height: int) -> Text:
     beats_sharpe = _ok(oos_rule.sharpe) and _ok(oos_bh.sharpe) and oos_rule.sharpe > oos_bh.sharpe
     beats_cagr = _ok(oos_rule.cagr) and _ok(oos_bh.cagr) and oos_rule.cagr > oos_bh.cagr
     if oos_rule.trades == 0:
-        verdict, style = "aucune transaction hors échantillon : pas de conclusion possible", AMBER
+        verdicts, style = ("aucune transaction hors échantillon : pas de conclusion possible",
+                           "aucune transaction : pas de conclusion"), AMBER
     elif beats_sharpe and beats_cagr:
-        verdict, style = "la règle BAT l'achat-conservation (TCAC et Sharpe)", f"bold {UP}"
+        verdicts, style = ("la règle BAT l'achat-conservation (TCAC et Sharpe)", "la règle BAT le B&H"), f"bold {UP}"
     elif beats_sharpe:
-        verdict, style = "meilleur Sharpe mais TCAC inférieur à l'achat-conservation", AMBER
+        verdicts, style = ("meilleur Sharpe mais TCAC inférieur à l'achat-conservation",
+                           "meilleur Sharpe, TCAC inférieur au B&H"), AMBER
     elif beats_cagr:
-        verdict, style = "meilleur TCAC mais Sharpe inférieur à l'achat-conservation", AMBER
+        verdicts, style = ("meilleur TCAC mais Sharpe inférieur à l'achat-conservation",
+                           "meilleur TCAC, Sharpe inférieur au B&H"), AMBER
     else:
-        verdict, style = "la règle NE BAT PAS l'achat-conservation", f"bold {DOWN}"
+        verdicts, style = ("la règle NE BAT PAS l'achat-conservation", "la règle NE BAT PAS le B&H"), f"bold {DOWN}"
     out.append("HORS ÉCHANTILLON ", style=f"bold #000000 on {AMBER}")
-    out.append(f" {verdict}\n", style=style)
+    out.append(" " + _fit(width - 18, *verdicts) + "\n", style=style)
 
     used = 10
     chart_h = height - used - 1
@@ -529,29 +538,43 @@ def backtest_text(r: BacktestResult, width: int, height: int) -> Text:
 
 
 def backtest_hint() -> Text:
+    """Texte d'accueil du panneau BACKTEST (affiché avec retour à la ligne automatique)."""
     t = Text()
     t.append("Aucun backtest lancé.\n\n", style=AMBER_DIM)
     t.append("BT NVDA SMA 50 200", style=f"bold {WHITE}")
     t.append(" puis Entrée\n\n", style=AMBER)
-    t.append("Règle de croisement de moyennes mobiles contre achat-conservation sur 10 ans.\n"
-             "Frais 0,1 % + slippage 0,1 % par transaction, exécution sur la barre suivante,\n"
+    t.append("Règle de croisement de moyennes mobiles contre achat-conservation sur 10 ans. "
+             "Frais 0,1 % + slippage 0,1 % par transaction, exécution sur la barre suivante, "
              "30 % des données les plus récentes réservées au test hors échantillon.", style=AMBER_DIM)
     return t
 
 
-def chart_header(symbol: str, df: pd.DataFrame, ma: dict[str, pd.Series]) -> Text:
+def chart_header(symbol: str, df: pd.DataFrame, ma: dict[str, pd.Series], width: int = 10_000) -> Text:
+    """Bandeau du graphique. Si la place manque, on retire d'abord le volume,
+    puis le détail O/H/B/C, puis la date : les moyennes mobiles restent visibles."""
     last, prev = df.iloc[-1], (df.iloc[-2] if len(df) > 1 else df.iloc[-1])
     chg = float(last["close"] - prev["close"])
     p = chg / float(prev["close"]) * 100 if prev["close"] else float("nan")
-    t = Text(no_wrap=True, overflow="ellipsis")
-    t.append(f" {symbol} ", style=f"bold #000000 on {AMBER}")
-    t.append(f" {fmt_price(float(last['close']))} ", style=f"bold {WHITE}")
-    t.append(f"{chg:+,.2f} ({p:+.2f}%)", style=f"bold {tone(chg)}")
-    t.append(f"  {pd.to_datetime(df.index[-1]):%d/%m/%Y}  O {fmt_price(float(last['open']))}  H {fmt_price(float(last['high']))}"
-             f"  B {fmt_price(float(last['low']))}  C {fmt_price(float(last['close']))}", style=AMBER)
+    quote = f" {fmt_price(float(last['close']))} "
+    move = f"{chg:+,.2f} ({p:+.2f}%)"
+    day = f"  {pd.to_datetime(df.index[-1]):%d/%m/%Y}"
+    ohlc = (f"  O {fmt_price(float(last['open']))}  H {fmt_price(float(last['high']))}"
+            f"  B {fmt_price(float(last['low']))}  C {fmt_price(float(last['close']))}")
+    vol = ""
     if "volume" in df.columns and _ok(float(last["volume"])) and last["volume"] > 0:
-        t.append(f"  Vol {fmt_big(float(last['volume']))}", style=AMBER)
+        vol = f"  Vol {fmt_big(float(last['volume']))}"
+    legends = []
     for (name, s), color in zip(ma.items(), (WHITE, BLUE)):
         v = s.iloc[-1]
-        t.append(f"   ━ {name} {fmt_price(float(v)) if pd.notna(v) else 'n/d'}", style=color)
+        legends.append((f"   ━ {name} {fmt_price(float(v)) if pd.notna(v) else 'n/d'}", color))
+    fixed = len(symbol) + 2 + len(quote) + len(move) + sum(len(text) for text, _ in legends)
+    detail = _fit(max(0, width - fixed), day + ohlc + vol, day + ohlc, day, "")
+
+    t = Text(no_wrap=True, overflow="ellipsis")
+    t.append(f" {symbol} ", style=f"bold #000000 on {AMBER}")
+    t.append(quote, style=f"bold {WHITE}")
+    t.append(move, style=f"bold {tone(chg)}")
+    t.append(detail, style=AMBER)
+    for text, color in legends:
+        t.append(text, style=color)
     return t
